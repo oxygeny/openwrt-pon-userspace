@@ -936,6 +936,12 @@ msgstr "使用华为 OLT 且 ONU 无法注册上线时，建议尝试 OMCC 版�
 msgid "Disable enhanced security (Class 332)"
 msgstr "禁用增强安全（Class 332）"
 
+msgid "Disable multicast GEM (Class 281)"
+msgstr "禁用组播 GEM（Class 281）"
+
+msgid "Keep Class 281 in the OMCI MIB but omit its downstream multicast GEM paths from the data path. Enable when multicast services use unicast GEM/VLAN mappings instead."
+msgstr "保留 OMCI MIB 中的 Class 281，但不把其下行的组播 GEM 路径写入内核数据通道。组播业务直接走单播 GEM/VLAN 映射时启用。"
+
 msgid "Alloc-ID wait timeout"
 msgstr "Alloc-ID 等待超时"
 

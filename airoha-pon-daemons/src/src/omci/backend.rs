@@ -168,6 +168,20 @@ impl DataPathBackend {
         let service_ready = desired.iter().any(|path| !path.multicast);
 
         if desired.is_empty() {
+            if !snapshot.data_paths_authoritative {
+                /*
+                 * A restarted daemon starts with an empty MIB while the kernel may still
+                 * hold a working mapping. Keep it until OMCI provisions paths or resets
+                 * the MIB; only an intentional empty path set may clear the kernel.
+                 */
+                if self.applied.is_empty() {
+                    self.status.state = "waiting-for-gem";
+                    self.publish_service_ready(false);
+                } else {
+                    self.status.state = "kernel-mapping-present";
+                }
+                return;
+            }
             if let Err(error) = self.clear_applied() {
                 self.publish_service_ready(false);
                 self.status.state = "clear-failed";

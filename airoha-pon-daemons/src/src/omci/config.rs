@@ -7,6 +7,8 @@ pub struct IdentityConfig {
     pub omcc_version: u8,
     pub alcl_hgu: bool,
     pub disable_enhanced_security: bool,
+    /// Keep Class 281 in the MIB but omit its multicast GEM from the data path.
+    pub disable_multicast_gem: bool,
     /// Seconds a data path may wait for PLOAM Alloc-IDs before it is reported as failed; 0 never fails.
     pub alloc_id_timeout: u32,
     pub vendor_id: Vec<u8>,
@@ -25,6 +27,7 @@ impl Default for IdentityConfig {
             omcc_version: 0xb0,
             alcl_hgu: false,
             disable_enhanced_security: false,
+            disable_multicast_gem: false,
             alloc_id_timeout: 30,
             vendor_id: b"OWRT".to_vec(),
             equipment_id: b"AN7581-XG-PON-ONU".to_vec(),
@@ -47,6 +50,7 @@ impl IdentityConfig {
         };
         config.alcl_hgu = section.option("alcl_hgu") == Some("1");
         config.disable_enhanced_security = section.option("disable_enhanced_security") == Some("1");
+        config.disable_multicast_gem = section.option("disable_multicast_gem") == Some("1");
         if let Some(value) = section
             .option("alloc_id_timeout")
             .filter(|value| !value.is_empty())
@@ -174,6 +178,7 @@ mod tests {
              \toption line 'line0'\n\
              \toption omcc_version '0x86'\n\
              \toption disable_enhanced_security '1'\n\
+             \toption disable_multicast_gem '1'\n\
              \toption alloc_id_timeout '0'\n",
         )
         .unwrap();
@@ -182,9 +187,11 @@ mod tests {
 
         assert_eq!(identity.omcc_version, 0x86);
         assert!(identity.disable_enhanced_security);
+        assert!(identity.disable_multicast_gem);
         assert_eq!(identity.alloc_id_timeout, 0);
         assert_eq!(IdentityConfig::default().omcc_version, 0xb0);
         assert!(!IdentityConfig::default().disable_enhanced_security);
+        assert!(!IdentityConfig::default().disable_multicast_gem);
         assert_eq!(IdentityConfig::default().alloc_id_timeout, 30);
     }
 }

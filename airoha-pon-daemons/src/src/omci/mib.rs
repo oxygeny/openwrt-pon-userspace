@@ -48,6 +48,19 @@ const TOTAL_PRIORITY_QUEUE_COUNT: u16 =
     UPSTREAM_PRIORITY_QUEUE_COUNT + DOWNSTREAM_PRIORITY_QUEUE_COUNT;
 const TOTAL_GEM_PORT_COUNT: u16 = 256;
 const VEIP_ENTITY: u16 = 0x0a01;
+const DATA_PATH_CLASSES: [u16; 11] = [
+    CLASS_TCONT,
+    CLASS_MAC_BRIDGE_PORT_CONFIG_DATA,
+    CLASS_VLAN_TAGGING_FILTER,
+    CLASS_IEEE_8021P_MAPPER,
+    CLASS_EXTENDED_VLAN_TAGGING,
+    CLASS_GEM_INTERWORKING_TP,
+    CLASS_MULTICAST_GEM_INTERWORKING_TP,
+    CLASS_MULTICAST_OPERATIONS_PROFILE,
+    CLASS_MULTICAST_SUBSCRIBER_CONFIG,
+    CLASS_GEM_PORT_NETWORK_CTP,
+    CLASS_TRAFFIC_DESCRIPTOR,
+];
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct AttributeValueChange {
@@ -236,6 +249,9 @@ pub struct Mib {
     pending_master_session_key: Option<[u8; 16]>,
     attribute_value_changes: Vec<AttributeValueChange>,
     enhanced_security: bool,
+    disable_multicast_gem: bool,
+    /// Set once the MIB has held provisioned data paths or received a reset.
+    data_paths_settled: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -272,6 +288,8 @@ impl Mib {
             pending_master_session_key: None,
             attribute_value_changes: Vec::new(),
             enhanced_security: !identity.disable_enhanced_security,
+            disable_multicast_gem: identity.disable_multicast_gem,
+            data_paths_settled: false,
         };
 
         let onu_data = ManagedEntity::default().read_write(1, vec![0]);
@@ -549,7 +567,7 @@ impl Mib {
             return Response::new(request, RESULT_COMMAND_NOT_SUPPORTED);
         }
 
-        match request.action {
+        let response = match request.action {
             ACTION_CREATE => self.handle_create(request),
             ACTION_DELETE => self.handle_delete(request),
             ACTION_GET | ACTION_GET_CURRENT_DATA => self.handle_get(request),
@@ -563,7 +581,18 @@ impl Mib {
             ACTION_MIB_RESET => self.handle_mib_reset(request),
             ACTION_SYNCHRONIZE_TIME => self.handle_synchronize_time(request),
             _ => Response::new(request, RESULT_COMMAND_NOT_SUPPORTED),
+        };
+        if response.result() == Some(RESULT_SUCCESS)
+            && matches!(
+                request.action,
+                ACTION_CREATE | ACTION_DELETE | ACTION_SET | ACTION_SET_TABLE
+            )
+            && !self.data_paths_settled
+            && !self.provisioning_snapshot().data_paths.is_empty()
+        {
+            self.data_paths_settled = true;
         }
+        response
     }
 
     fn entity_error(&self, request: &Request<'_>) -> Response {
@@ -1141,6 +1170,7 @@ impl Mib {
         self.upload_snapshot.clear();
         self.pending_master_session_key = None;
         self.attribute_value_changes.clear();
+        self.data_paths_settled = true;
         Response::new(request, 0)
     }
 
@@ -1260,29 +1290,32 @@ impl Mib {
         /*
          * Class 281 attribute 1 points to a GEM Port Network CTP. That GEM uses
          * multicast type and the downstream channel, deriving membership directly
-         * from the CTP.
+         * from the CTP. disable_multicast_gem keeps the MIB entity while omitting
+         * these paths from the kernel data path.
          */
-        for (&(class_id, iwtp_id), iwtp) in &self.entities {
-            if class_id != CLASS_MULTICAST_GEM_INTERWORKING_TP {
-                continue;
+        if !self.disable_multicast_gem {
+            for (&(class_id, iwtp_id), iwtp) in &self.entities {
+                if class_id != CLASS_MULTICAST_GEM_INTERWORKING_TP {
+                    continue;
+                }
+                let Some(ctp_entity) = iwtp.attributes.get(&1).and_then(|attr| be_u16(&attr.value))
+                else {
+                    continue;
+                };
+                let Some(&gem_id) = gem_id_by_entity.get(&ctp_entity) else {
+                    continue;
+                };
+                multicast_by_iwtp.insert(
+                    iwtp_id,
+                    DataPathCandidate {
+                        alloc_id: u16::MAX,
+                        gem_id,
+                        vlan_id: DATA_PATH_VLAN_ANY,
+                        pbit_mask: u8::MAX,
+                        multicast: true,
+                    },
+                );
             }
-            let Some(ctp_entity) = iwtp.attributes.get(&1).and_then(|attr| be_u16(&attr.value))
-            else {
-                continue;
-            };
-            let Some(&gem_id) = gem_id_by_entity.get(&ctp_entity) else {
-                continue;
-            };
-            multicast_by_iwtp.insert(
-                iwtp_id,
-                DataPathCandidate {
-                    alloc_id: u16::MAX,
-                    gem_id,
-                    vlan_id: DATA_PATH_VLAN_ANY,
-                    pbit_mask: u8::MAX,
-                    multicast: true,
-                },
-            );
         }
 
         /*
@@ -1554,6 +1587,12 @@ impl Mib {
                 snapshot.igmp_upstream_vlan_ids.insert(vlan_id);
             }
         }
+        snapshot.data_paths_authoritative = self.data_paths_settled
+            || !snapshot.data_paths.is_empty()
+            || self
+                .olt_created
+                .iter()
+                .any(|(class_id, _)| DATA_PATH_CLASSES.contains(class_id));
         snapshot
     }
 
@@ -1674,6 +1713,8 @@ mod tests {
             pending_master_session_key: None,
             attribute_value_changes: Vec::new(),
             enhanced_security: true,
+            disable_multicast_gem: false,
+            data_paths_settled: false,
         }
     }
 
@@ -1942,11 +1983,10 @@ mod tests {
         assert!(message_rows.contains_key(&vec![ACTION_GET_CURRENT_DATA]));
     }
 
-    #[test]
-    fn multicast_iwtp_uses_downstream_gem_and_bridge_vlan() {
-        let mut mib = empty_mib();
+    fn multicast_iwtp_bridge_mib(identity: &IdentityConfig) -> Mib {
+        let mut mib = Mib::from_identity(identity);
 
-        /* The Class 281 reference assigns multicast type to its downstream GEM. */
+        /* Class 281 points at a downstream GEM through a type 6 bridge port on VLAN 85. */
         mib.insert(
             CLASS_GEM_PORT_NETWORK_CTP,
             0x120,
@@ -1978,8 +2018,15 @@ mod tests {
                 .read_write(3, vec![1]),
         );
 
+        mib
+    }
+
+    #[test]
+    fn multicast_iwtp_respects_disable_multicast_gem() {
+        let mib = multicast_iwtp_bridge_mib(&IdentityConfig::default());
+        let snapshot = mib.provisioning_snapshot();
         assert_eq!(
-            mib.provisioning_snapshot().data_paths,
+            snapshot.data_paths,
             vec![DataPathCandidate {
                 alloc_id: u16::MAX,
                 gem_id: 4000,
@@ -1988,9 +2035,46 @@ mod tests {
                 multicast: true,
             }]
         );
-        let snapshot = mib.provisioning_snapshot();
-        assert!(snapshot.vlan_ids.is_empty());
         assert_eq!(snapshot.multicast_vlan_ids, BTreeSet::from([85]));
+        assert!(snapshot.data_paths_authoritative);
+
+        let mib = multicast_iwtp_bridge_mib(&IdentityConfig {
+            disable_multicast_gem: true,
+            ..IdentityConfig::default()
+        });
+        let snapshot = mib.provisioning_snapshot();
+        assert!(snapshot.data_paths.is_empty());
+        assert!(snapshot.vlan_ids.is_empty());
+        assert!(snapshot.multicast_vlan_ids.is_empty());
+        assert_eq!(snapshot.gem_interworking_tps, 1);
+    }
+
+    #[test]
+    fn fresh_mib_does_not_authorize_clearing_data_paths() {
+        let mib = Mib::from_identity(&IdentityConfig::default());
+        let snapshot = mib.provisioning_snapshot();
+        assert!(snapshot.data_paths.is_empty());
+        assert!(!snapshot.data_paths_authoritative);
+    }
+
+    #[test]
+    fn mib_reset_authorizes_clearing_data_paths() {
+        let mut mib = Mib::from_identity(&IdentityConfig::default());
+        let reset = Request {
+            encoding: super::super::protocol::Encoding::Baseline,
+            tci: 1,
+            message_type: 0x4f,
+            action: ACTION_MIB_RESET,
+            class_id: CLASS_ONU_DATA,
+            entity_id: 0,
+            attribute_mask: 0,
+            payload: &[],
+            content: &[],
+        };
+        assert_eq!(mib.dispatch(&reset).result(), Some(RESULT_SUCCESS));
+        let snapshot = mib.provisioning_snapshot();
+        assert!(snapshot.data_paths.is_empty());
+        assert!(snapshot.data_paths_authoritative);
     }
 
     #[test]

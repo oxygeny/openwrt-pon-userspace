@@ -22,6 +22,7 @@ config omci 'line0_omci'
 	option device 'omci0'
 	option omcc_version '0xb0'
 	option disable_enhanced_security '0'
+	option disable_multicast_gem '0'
 	option alloc_id_timeout '30'
 	option vendor_id 'ABCD'
 	option equipment_id ''
@@ -52,6 +53,10 @@ config oam 'line0_oam'
 `mode` accepts `xgpon`, `xgspon`, `epon-10g-1g` and `epon-10g-10g`. An empty value keeps the current driver mode. `omcc_version` accepts `0xb0` and `0x86`.
 
 `mode` 支持 `xgpon`、`xgspon`、`epon-10g-1g` 和 `epon-10g-10g`。空值使用驱动当前模式。`omcc_version` 支持 `0xb0` 和 `0x86`。
+
+`disable_multicast_gem` keeps Class 281 (Multicast GEM Interworking TP) in the OMCI MIB but omits its downstream multicast GEM paths from the kernel data path. Set it to `1` when multicast services use the unicast GEM/VLAN mappings instead.
+
+`disable_multicast_gem` 保留 OMCI MIB 中的 Class 281（组播 GEM 互通终结点），但不把其下行的组播 GEM 路径写入内核数据通道。组播业务直接走单播 GEM/VLAN 映射时设为 `1`。
 
 `alloc_id_timeout` is the number of seconds an OMCI data path may wait for PLOAM to assign its Alloc-ID before the data path state becomes `alloc-id-timeout`. The kernel keeps the request, so a later assignment still applies it. `0` disables the timeout.
 
