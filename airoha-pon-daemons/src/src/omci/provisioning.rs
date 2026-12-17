@@ -17,7 +17,7 @@ pub struct DataPathCandidate {
     pub gem_id: u16,
     pub vlan_id: u16,
     pub pbit_mask: u8,
-    /// A Class 281 GEM carries downstream multicast traffic.
+    /// A multicast GEM carries downstream multicast traffic.
     pub multicast: bool,
 }
 
@@ -33,7 +33,7 @@ pub struct ProvisioningSnapshot {
     pub vlan_rules: usize,
     /// VLANs used by unicast service data paths.
     pub vlan_ids: BTreeSet<u16>,
-    /// VLANs mapped to Class 281 downstream multicast GEMs.
+    /// VLANs mapped to downstream multicast traffic.
     pub multicast_vlan_ids: BTreeSet<u16>,
     /// IGMP upstream VLANs selected by Class 309 profiles referenced from Class 310.
     pub igmp_upstream_vlan_ids: BTreeSet<u16>,
@@ -44,6 +44,9 @@ pub struct ProvisioningSnapshot {
     /// Key indexes with at least one Class 332 attribute 11 broadcast key fragment.
     pub broadcast_key_indexes: BTreeSet<u8>,
     pub data_paths: Vec<DataPathCandidate>,
+    /// An empty `data_paths` list is intentional once the OLT has provisioned
+    /// data-path entities or reset the MIB, so it may clear the kernel mapping.
+    pub data_paths_authoritative: bool,
 }
 
 #[derive(Clone, Debug)]

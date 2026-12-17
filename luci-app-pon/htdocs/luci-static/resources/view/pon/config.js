@@ -216,6 +216,11 @@ return view.extend({
 		o.default = '0';
 		o.rmempty = true;
 
+		o = s.taboption('compatibility', form.Flag, 'disable_multicast_gem', _('Disable multicast GEM (Class 281)'));
+		o.default = '0';
+		o.rmempty = true;
+		o.description = _('Keep Class 281 in the OMCI MIB but omit its downstream multicast GEM paths from the data path. Enable when multicast services use unicast GEM/VLAN mappings instead.');
+
 		o = s.taboption('compatibility', form.Value, 'alloc_id_timeout', _('Alloc-ID wait timeout'));
 		o.datatype = 'uinteger';
 		o.placeholder = '30';

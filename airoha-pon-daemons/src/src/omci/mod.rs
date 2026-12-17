@@ -75,6 +75,7 @@ pub fn run_agent(
     let loid_configured = !identity.loid.is_empty();
     let omcc_version = identity.omcc_version;
     let disable_enhanced_security = identity.disable_enhanced_security;
+    let disable_multicast_gem = identity.disable_multicast_gem;
     let mut backend = DataPathBackend::for_omci_interface(interface, identity.alloc_id_timeout)?;
     if let Some(serial) = backend.active_serial_number()? {
         identity.serial_number = serial.to_vec();
@@ -94,12 +95,13 @@ pub fn run_agent(
     let mut cache = VecDeque::<CachedResponse>::with_capacity(RESPONSE_CACHE_SIZE);
 
     println!(
-        "OMCI agent started: interface={} control_socket={} loid_configured={} omcc_version=0x{:02x} disable_enhanced_security={}",
+        "OMCI agent started: interface={} control_socket={} loid_configured={} omcc_version=0x{:02x} disable_enhanced_security={} disable_multicast_gem={}",
         interface,
         control_socket.display(),
         loid_configured,
         omcc_version,
-        disable_enhanced_security
+        disable_enhanced_security,
+        disable_multicast_gem
     );
 
     loop {
